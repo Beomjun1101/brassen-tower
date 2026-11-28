@@ -134,6 +134,7 @@
   const touchPointers = new Map();
   let attackPointer = null;
   let attackPointerPosition = null;
+  let nextAttackTime = 0;
   let run;
   let runAccount = null;
   let stage;
@@ -1874,7 +1875,8 @@
   function attack() {
     const player = state.player;
     if (state.mode !== "playing" || state.shelter || state.combatComplete || waitingForCombatStart(playerStartDelay) ||
-        player.attackCooldown > Number.EPSILON || player.pendingStrike || player.dashRemaining > 0) return;
+        player.attackCooldown > Number.EPSILON || player.pendingStrike || player.dashRemaining > 0 ||
+        performance.now() < nextAttackTime) return;
     const route = state.routeEffects ?? {};
     const weapon = playerWeapons[player.weapon] ?? playerWeapons.sword;
     const ranged = Boolean(weapon.projectile);
@@ -1890,6 +1892,8 @@
     player.swingImpact = weapon.impact ?? .37;
     player.swingLife = player.swingDuration;
     player.attackFlash = player.swingDuration;
+    // Input can arrive between frames, so the simulation cooldown alone can subtract time before the attack.
+    nextAttackTime = performance.now() + player.attackCooldown * 1000;
     player.pendingStrike = { at: state.elapsed + player.swingDuration * player.swingImpact, range, weapon,
       x: player.facingX, y: player.facingY, altitude: aimPoint ? elevationAt(aimPoint) : elevationAt(player),
       targetDistance: aimPoint ? distance(player, aimPoint) : range };
