@@ -135,6 +135,7 @@
   let attackPointer = null;
   let attackPointerPosition = null;
   let nextAttackTime = 0;
+  let nextPlayerDamageTime = 0;
   let run;
   let runAccount = null;
   let stage;
@@ -390,6 +391,7 @@
       terrain: (data.terrain ?? []).map((surface) => ({ ...surface, status: "idle" })),
       items: data.items.map((item) => ({ ...item, collected: false, active: item.kind !== "exit" })),
       hazard: data.hazard, hazardTiles: [], bossTargets: [], bossShockCooldown: 0, projectiles: [], playerProjectiles: [],
+      pendingPlayerHits: [],
       timeLimit: data.timeLimit, alarm: false, patrolsArrived: false, hitCount: 0,
       bossPhaseTwo: false, bossFirstRelease: false, bossOverdrive: false, overdriveReleased: false,
       bossSignatureIndex: 0, shockBursts: 0, shockHits: 0,
@@ -1899,14 +1901,37 @@
       targetDistance: aimPoint ? distance(player, aimPoint) : range };
   }
 
+  function playerStrikeHealthLimit(enemy) {
+    if (enemy.kind !== "boss") return 0;
+    if (!state.bossPhaseTwo) return Math.floor(enemy.maxHp / 2);
+    if (!state.bossFirstRelease) return Infinity;
+    if (!enemy.bossProfile?.sequence?.length && !state.overdriveReleased) return Math.floor(enemy.maxHp * .27);
+    return 0;
+  }
+
+  function registerPlayerStrike(enemy, weapon, aim) {
+    if (enemy.hp <= playerStrikeHealthLimit(enemy)) return false;
+    const pending = state.pendingPlayerHits ??= [];
+    if (pending.length === 0 && performance.now() >= nextPlayerDamageTime) {
+      return applyPlayerStrike(enemy, weapon, aim);
+    }
+    pending.push({ enemyId: enemy.id, weapon, aim });
+    return true;
+  }
+
+  function releasePlayerHits() {
+    const pending = state.pendingPlayerHits;
+    if (!pending?.length || performance.now() < nextPlayerDamageTime) return;
+    while (pending.length) {
+      const { enemyId, weapon, aim } = pending.shift();
+      const enemy = state.enemies.find((entry) => entry.id === enemyId);
+      if (enemy && applyPlayerStrike(enemy, weapon, aim)) return;
+    }
+  }
+
   function applyPlayerStrike(enemy, weapon, aim) {
     const player = state.player;
-    let healthLimit = 0;
-    if (enemy.kind === "boss") {
-      if (!state.bossPhaseTwo) healthLimit = Math.floor(enemy.maxHp / 2);
-      else if (!state.bossFirstRelease) return false;
-      else if (!enemy.bossProfile?.sequence?.length && !state.overdriveReleased) healthLimit = Math.floor(enemy.maxHp * 0.27);
-    }
+    const healthLimit = playerStrikeHealthLimit(enemy);
     if (enemy.hp <= healthLimit) return false;
     const route = state.routeEffects ?? {};
     const damage = currentAttackDamage(weapon, route);
@@ -1918,6 +1943,7 @@
     const frontal = !aim || aim.x * enemy.facingX + aim.y * enemy.facingY <= -0.38;
     const guardBreak = Math.min(1, run.stats.guardBreak + (route.guardBreakBonus ?? 0) + (weapon.pierce ?? 0));
     const armor = enemy.guarded && frontal ? 0.26 + 0.74 * guardBreak : 1;
+    nextPlayerDamageTime = performance.now() + rpg.minimumAttackInterval * 1000;
     enemy.hp = Math.max(healthLimit, enemy.hp - Math.max(1, Math.round((damage + dashDamage + finishing + counter) * armor)));
     enemy.flash = 0.16;
     if (weapon.stagger && enemy.kind !== "boss" && !enemy.guarded && state.elapsed >= (enemy.staggerReadyAt ?? 0)) {
@@ -1971,7 +1997,7 @@
     for (const enemy of enemiesInReach(strike.range)) {
       const aim = direction(enemy.x - player.x, enemy.y - player.y);
       const dot = aim ? aim.x * strike.x + aim.y * strike.y : 1;
-      if (dot >= weapon.angle && applyPlayerStrike(enemy, weapon, aim)) return;
+      if (dot >= weapon.angle && registerPlayerStrike(enemy, weapon, aim)) return;
     }
   }
 
@@ -1993,7 +2019,7 @@
       bolt.life -= travel;
       advanceBoltAlong(bolt, ray, travel, Math.min(1, impact));
       if (impact <= 1) bolt.life = 0;
-      if (target) applyPlayerStrike(target, bolt.weapon, direction(bolt.vx, bolt.vy));
+      if (target) registerPlayerStrike(target, bolt.weapon, direction(bolt.vx, bolt.vy));
     }
     state.playerProjectiles = state.playerProjectiles.filter((bolt) => bolt.life > 0);
   }
@@ -3701,6 +3727,7 @@
     }
 
     if (!playerWaiting) {
+      releasePlayerHits();
       advanceStrike();
       advancePlayerProjectiles(delta);
       if (attackPointer !== null || [...touchPointers.values()].includes("attack")) attack();
@@ -3738,6 +3765,7 @@
     state.combatComplete = true;
     state.projectiles = [];
     state.playerProjectiles = [];
+    state.pendingPlayerHits = [];
     state.mortarTargets = [];
     state.bossTargets = [];
     state.hazardTiles = [];

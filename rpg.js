@@ -242,7 +242,7 @@
     return { item, replaced, changes: compareStats(progress, equip(progress, gearId), resolveStats) };
   }
 
-  window.TowerRpg = { startingPoints, maxStartingPointsPerStat, killRecoveryCap, attributes, slots, gearSlotCapacity,
+  window.TowerRpg = { startingPoints, maxStartingPointsPerStat, minimumAttackInterval, killRecoveryCap, attributes, slots, gearSlotCapacity,
     createProgress, gainXp, levelAttributeGains, killXp, getLevelStatus,
     rewardChoices, rewardGear, removeGear, equippedBySlot, equip, unequip, getStats, attackInterval, compareGear, compareStats,
     gainStat, retainEarnedStats };
