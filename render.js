@@ -5532,7 +5532,20 @@
         case "item": item(context, local, object, seconds, palette); break;
         case "enemy":
           if (isInView(local, object, 3.2, 3.6, 1.5)) {
+            const entrance = object.entrance;
+            const revealing = entrance && entrance.progress < 1;
+            if (revealing) {
+              // Sweep the doorway edge across the sprite from the side that steps out first.
+              const [x] = point(local, object.x, object.y);
+              const edge = clamp(x + entrance.side * local.unit * 2.6 * (1 - 2 * entrance.progress), 0, camera.width);
+              context.save();
+              context.beginPath();
+              if (entrance.side > 0) context.rect(edge, 0, camera.width - edge, camera.height);
+              else context.rect(0, 0, edge, camera.height);
+              context.clip();
+            }
             enemy(context, local, object, reduced, object.pose, palette, reduced ? 0 : stairFooting(state.elevation, object));
+            if (revealing) context.restore();
           }
           break;
         case "player": {
@@ -5725,9 +5738,14 @@
         }
       }
       objects.push({ ...bossGate, type: "story-gate", bossEntrance: true });
-      if (bossGate.walking && boss &&
-          (boss.x - bossGate.x) * bossGate.aim.x + (boss.y - bossGate.y) * bossGate.aim.y >= 0) {
-        objects.push({ ...boss, type: "enemy", entering: true, pose: actorPose(motion, boss, boss.id) });
+      if (bossGate.walking && boss) {
+        const { x, y, aim } = bossGate;
+        const depth = (boss.x - x) * aim.x + (boss.y - y) * aim.y;
+        const pose = actorPose(motion, boss, boss.id);
+        if (depth > 0) {
+          const entrance = { progress: Math.min(depth / 1.35, 1), side: Math.sign(aim.x - aim.y) };
+          objects.push({ ...boss, type: "enemy", entrance, pose });
+        }
       }
     }
     if (state.storyGate) {
@@ -5797,7 +5815,7 @@
     for (const entry of visibleEnemies) {
       context.save();
       clipActorOcclusion(context, camera, entry.occlusionMasks);
-      if (!entry.entering) enemyHealth(context, raisedCamera(camera, entry.height), entry);
+      if (!entry.entrance) enemyHealth(context, raisedCamera(camera, entry.height), entry);
       context.restore();
     }
     if (state.mode === "playing" && visiblePlayer?.hp > 0) {
