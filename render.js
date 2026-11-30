@@ -1632,6 +1632,8 @@
     for (const [alongX, span, boundary, outward] of [
       [true, width, 0, -1], [false, height, 0, -1], [true, width, height, 1], [false, height, width, 1],
     ]) {
+      if (boundary === 0 && state.bossGate?.perimeter &&
+          state.bossGate.axis === (alongX ? "y" : "x")) continue;
       const fixtureCount = Math.floor(span / 6.2);
       for (let index = 0; index < fixtureCount; index++) {
         const seed = index + boundary + state.floor * 4.1;
@@ -2014,15 +2016,15 @@
       const local = onSurface(camera, elevation, bossGate);
       const { x, y, aim } = bossGate;
       const width = bossGate.width / 2;
-      const depth = (bossGate.passageDepth ?? 1.98) - .18;
+      const depth = bossGate.perimeter ? 1.18 : .18 - (bossGate.passageDepth ?? 1.98);
       const at = (along, across) => point(local, x + aim.x * along - aim.y * across,
         y + aim.y * along + aim.x * across, .022);
-      const shade = context.createLinearGradient(...at(.10, 0), ...at(-depth, 0));
+      const shade = context.createLinearGradient(...at(.10, 0), ...at(depth, 0));
       shade.addColorStop(0, "#81563b70");
       shade.addColorStop(1, "#0c141ccf");
-      poly(context, [at(.10, -width), at(.10, width), at(-depth, width), at(-depth, -width)], shade);
+      poly(context, [at(.10, -width), at(.10, width), at(depth, width), at(depth, -width)], shade);
       for (const edge of [-width * .74, width * .74]) {
-        line(context, [at(.02, edge), at(-depth, edge)], "#a0794f94", 1.10);
+        line(context, [at(.02, edge), at(depth, edge)], "#a0794f94", 1.10);
       }
     }
     const marker = state.gateMarker;
@@ -3262,7 +3264,8 @@
       alongX ? depth : length, alongX ? length : depth, tall, ...colors, palette.seam);
     const housing = [palette.capSide, palette.wallX, palette.wallY];
     const light = progress > 0.93 ? "#b9e3b8" : progress > 0.04 ? "#f6c178" : "#ee886e";
-    const feet = [at(-half - .32, .016, -.40), at(half + .32, .016, -.40),
+    const sill = entry.perimeter ? .145 : -.40;
+    const feet = [at(-half - .32, .016, sill), at(half + .32, .016, sill),
       at(half + .32, .016, .43), at(-half - .32, .016, .43)];
     if (entry.bossEntrance) {
       if (!reduced && progress > .03 && progress < 1) {
@@ -3277,8 +3280,11 @@
       }
     }
     poly(context, feet, "#1b252dc4", palette.inlay + "a0", 1.0);
-    for (const mark of [-.28, .0, .28]) {
+    for (const mark of entry.perimeter ? [.18, .28, .38] : [-.28, .0, .28]) {
       line(context, [at(-half, .029, mark), at(half, .029, mark)], palette.materialLight + "7a", .84);
+    }
+    if (entry.perimeter) {
+      poly(context, face(-half, half, 0, height, .12), "#10171c", palette.seam, 1.1);
     }
     if (progress < 1) {
       const lower = height * progress;
@@ -5702,10 +5708,27 @@
       }),
     ];
     if (state.gateMarker) objects.push({ ...state.gateMarker, type: "item", kind: "exit" });
-    if (state.bossGate) objects.push({ ...state.bossGate, type: "story-gate", bossEntrance: true });
-    if (state.bossGate?.walking && state.pendingBoss) {
-      const boss = state.pendingBoss;
-      objects.push({ ...boss, type: "enemy", entering: true, pose: actorPose(motion, boss, boss.id) });
+    const bossGate = state.bossGate;
+    const boss = state.pendingBoss;
+    if (bossGate) {
+      if (bossGate.perimeter) {
+        const axisX = bossGate.axis === "x";
+        const center = axisX ? bossGate.y : bossGate.x;
+        const extent = axisX ? state.map.height : state.map.width;
+        const half = bossGate.width / 2;
+        const depth = bossGate.jambDepth;
+        for (const [from, to] of [[0, center - half], [center + half, extent]]) {
+          const along = (from + to) / 2;
+          objects.push({ type: "obstacle", embeddedGateWall: true, panelHeight: bossGate.apertureHeight + .335,
+            x: axisX ? -depth / 2 : along, y: axisX ? along : -depth / 2,
+            w: axisX ? depth : to - from, h: axisX ? to - from : depth });
+        }
+      }
+      objects.push({ ...bossGate, type: "story-gate", bossEntrance: true });
+      if (bossGate.walking && boss &&
+          (boss.x - bossGate.x) * bossGate.aim.x + (boss.y - bossGate.y) * bossGate.aim.y >= 0) {
+        objects.push({ ...boss, type: "enemy", entering: true, pose: actorPose(motion, boss, boss.id) });
+      }
     }
     if (state.storyGate) {
       const { height: apertureHeight, ...gate } = state.storyGate;

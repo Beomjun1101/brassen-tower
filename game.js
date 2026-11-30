@@ -539,7 +539,7 @@
       installCombatExit([state.player, ...livingEnemies()]);
     }
     if (state.pendingBoss && (!state.bossGate ||
-        (!state.bossGate.embedded && state.bossArrivalAt === undefined))) {
+        (!state.bossGate.perimeter && state.bossArrivalAt === undefined))) {
       installBossGate();
     }
     state.cameraShakeEnabled = !reducedMotion;
@@ -3150,74 +3150,45 @@
   function installBossGate() {
     const boss = state.pendingBoss;
     if (!boss) return;
-    const walls = state.obstacles.filter((wall) => !wall.bossGateDecor && !wall.bossPassageWall);
-    const map = { ...stage, obstacles: walls, spawn: state.player };
-    const access = content.layoutAccess(map, .55, playerRadius);
+    // Older saves can still contain the pieces of an interior wall cut for the gate.
+    const walls = state.bossGate
+      ? [...stage.obstacles, ...state.obstacles.filter((wall) => wall.gateDecor)]
+      : state.obstacles;
+    const radius = enemyTypes.boss.radius;
+    const access = content.layoutAccess({ ...stage, obstacles: walls, spawn: boss }, .55, radius);
     if (!access) return;
 
     const width = 2.10;
     const height = 2.65;
-    const frameHeight = height + .335;
-    const halfOpening = width / 2;
+    const depth = .52;
     const candidates = [];
-    for (const wall of walls) {
-      if (wall.fixture || wall.gateDecor) continue;
-      const horizontal = wall.w > wall.h;
-      const length = horizontal ? wall.w : wall.h;
-      const depth = horizontal ? wall.h : wall.w;
-      if (length < width + 1.05 || depth > 4.4) continue;
-      const limit = (length - width - 1.05) / 2;
-      const cuts = new Set([0, Math.max(-limit, Math.min(limit, horizontal ? boss.x - wall.x : boss.y - wall.y))]);
-      for (let offset = .36; offset < limit + .001; offset += .36) {
-        cuts.add(-offset);
-        cuts.add(offset);
-      }
-      for (const cut of cuts) {
-        const x = wall.x + (horizontal ? cut : 0);
-        const y = wall.y + (horizontal ? 0 : cut);
-        const score = distance({ x, y }, boss) + Math.max(0, depth - .58) * 2.4;
-        candidates.push({ wall, x, y, horizontal, length, depth, cut, score });
-      }
-    }
-
-    for (const candidate of candidates.sort((a, b) => a.score - b.score)) {
-      const { wall, x, y, horizontal, length, depth, cut } = candidate;
-      const nearSide = Math.sign(horizontal ? state.player.y - y : state.player.x - x) || 1;
-      const radius = enemyTypes.boss.radius;
-      const slices = [[-length / 2, cut - halfOpening], [cut + halfOpening, length / 2]].map(([from, to]) => {
-        const offset = (from + to) / 2;
-        const span = to - from;
-        return { ...wall, x: wall.x + (horizontal ? offset : 0), y: wall.y + (horizontal ? 0 : offset),
-          w: horizontal ? span : depth, h: horizontal ? depth : span,
-          height: frameHeight, panelHeight: frameHeight, embeddedGateWall: true };
-      });
-      const openWalls = walls.flatMap((entry) => entry === wall ? slices : [entry]);
-      for (const side of [nearSide, -nearSide]) {
-        const aim = horizontal ? { x: 0, y: side } : { x: side, y: 0 };
-        const point = (along) => ({ x: x + aim.x * along, y: y + aim.y * along });
-        const front = depth / 2 + 1.12;
-        const end = point(front);
-        if (!access.reaches(end, playerRadius)) continue;
-        const approach = content.layoutAccess({ ...map, obstacles: openWalls, spawn: end }, .64, radius);
-        if (!approach?.reaches(state.player, playerRadius)) continue;
-        for (const rear of [depth / 2 + 1.95, depth / 2 + 1.35]) {
-          const start = point(-rear);
-          if (!withinTier(start, end, .08) || !approach.link(end, start, radius)) continue;
-          const steps = Math.ceil((front + rear) / .22);
-          const step = (index) => point(-rear + (front + rear) * index / steps);
-          if (!Array.from({ length: steps }, (_, i) => i).every((i) => approach.link(step(i), step(i + 1), radius))) continue;
-
-          // While closed, the gate fills exactly the same footprint as the removed wall section.
-          const leaf = { x, y, w: horizontal ? width : depth, h: horizontal ? depth : width,
-            height: frameHeight, bossGateLeaf: true, bossGateDecor: true };
-          state.bossGate = { x, y, axis: horizontal ? "y" : "x", width, apertureHeight: height,
-            jambDepth: depth, jambOffset: 0, panelOffset: (depth / 2 - .10) * side - .145,
-            passageDepth: rear + .18, embedded: true, progress: 0, start, end, aim };
-          state.obstacles = [...openWalls, leaf];
-          return;
-        }
+    // Use the two rear edges so the wall never sits in front of the arena.
+    for (const axis of ["x", "y"]) {
+      const span = axis === "x" ? stage.height : stage.width;
+      const aim = axis === "x" ? { x: 1, y: 0 } : { x: 0, y: 1 };
+      for (let along = 1.75; along <= span - 1.75; along += .35) {
+        const x = axis === "x" ? 0 : along;
+        const y = axis === "y" ? 0 : along;
+        const point = (offset) => ({ x: x + aim.x * offset, y: y + aim.y * offset });
+        const end = point(2.35);
+        const threshold = point(radius);
+        if (!withinTier({ x, y }, end, .08) || !access.link(end, threshold, radius) ||
+            !access.reaches(end, radius)) continue;
+        if (state.gateMarker && distance(end, state.gateMarker) < 2.25) continue;
+        // Validate the threshold too, where normal movement enforces the map boundary.
+        if (!content.isDry(state.elevation, state.terrain, x, y, radius) || walls.some((wall) =>
+          Math.abs(x + aim.x * radius / 2 - wall.x) < wall.w / 2 + (aim.x ? radius / 2 : radius) &&
+          Math.abs(y + aim.y * radius / 2 - wall.y) < wall.h / 2 + (aim.y ? radius / 2 : radius))) continue;
+        candidates.push({ x, y, axis, aim, start: point(-1.65), end, score: distance(end, boss) });
       }
     }
+    candidates.sort((a, b) => a.score - b.score);
+    const site = candidates[0];
+    if (!site) return;
+    const { score, ...gate } = site;
+    state.bossGate = { ...gate, width, apertureHeight: height, jambDepth: depth,
+      jambOffset: -depth / 2, panelOffset: -.145, perimeter: true, progress: 0 };
+    state.obstacles = walls;
   }
 
   function updateBossArrival(remaining, delta) {
